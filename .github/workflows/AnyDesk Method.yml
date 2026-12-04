@@ -3,10 +3,10 @@ name: AnyDesk
 on:
   workflow_dispatch:
     inputs:
-      runtime_days:
-        description: "Duración de la sesión en días"
+      runtime_minutes:
+        description: "Referencia de turno (el bucle corre en tiempo infinito)"
         required: false
-        default: "7"
+        default: "infinite"
         type: string
 
 permissions:
@@ -20,10 +20,10 @@ defaults:
 jobs:
   rdp:
     runs-on: windows-latest
-    timeout-minutes: 350
+    timeout-minutes: 360
     env:
       ANYDESK_PASS: ${{ secrets.ANYDESK_PASS || 'Pass' }}
-      RUNTIME_DAYS: ${{ inputs.runtime_days || '7' }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK || '' }}
       GH_TRIGGER_TOKEN: ${{ secrets.GH_PAT || github.token }}
       AUTO_CHAIN: ${{ vars.AUTO_CHAIN || 'true' }}
 
@@ -39,7 +39,7 @@ jobs:
           $publicDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
           $userDesktop = "$env:USERPROFILE\Desktop"
           $targets = @("Unity Hub.lnk", "R 4.6.0.lnk", "Firefox.lnk", "Google Chrome.lnk", "Claim Rewards Here.lnk")
-          foreach ($target in $targets) {
+          foreach ($target in$targets) {
               if (Test-Path "$publicDesktop\$target") { Remove-Item "$publicDesktop\$target" -Force -ErrorAction SilentlyContinue }
               if (Test-Path "$userDesktop\$target") { Remove-Item "$userDesktop\$target" -Force -ErrorAction SilentlyContinue }
           }
@@ -55,18 +55,17 @@ jobs:
           $gxUrl = "https://net.geo.opera.com/opera_gx/stable/windows?utm_source=inf&utm_medium=gx"
           $gxDst = "$env:TEMP\OperaGXSetup.exe"
 
-          $jobAd = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $adUrl, $adDst
-          $jobGx = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $gxUrl, $gxDst
+          $jobAd = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri$u -OutFile $d -UseBasicParsing } -ArgumentList$adUrl, $adDst$jobGx = Start-Job -ScriptBlock { param($u,$d) Invoke-WebRequest -Uri $u -OutFile$d -UseBasicParsing } -ArgumentList $gxUrl,$gxDst
 
-          Wait-Job $jobAd, $jobGx | Out-Null
-          Receive-Job $jobAd, $jobGx | Out-Null
-          Remove-Job $jobAd, $jobGx -Force
+          Wait-Job $jobAd,$jobGx | Out-Null
+          Receive-Job $jobAd,$jobGx | Out-Null
+          Remove-Job $jobAd,$jobGx -Force
 
       - name: Install and Configure AnyDesk
         run: |
           $adDst = "$env:TEMP\AnyDesk.exe"
           $installDir = "C:\Program Files (x86)\AnyDesk"
-          if (-not (Test-Path $installDir)) { New-Item -ItemType Directory -Path $installDir -Force | Out-Null }
+          if (-not (Test-Path $installDir)) { New-Item -ItemType Directory -Path$installDir -Force | Out-Null }
 
           Start-Process $adDst -ArgumentList "--install `"$installDir`"", "--silent", "--start-with-win" -Wait
           Remove-Item $adDst -ErrorAction SilentlyContinue
@@ -74,27 +73,7 @@ jobs:
           $ad = "$installDir\AnyDesk.exe"
           if (-not (Test-Path $ad)) { $ad = "C:\Program Files\AnyDesk\AnyDesk.exe" }
 
-          cmd.exe /c "echo ${{ env.ANYDESK_PASS }} | `"$ad`" --set-password"
-
-          New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableUIADesktopToggle" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
-
-          $tsPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations"
-          New-ItemProperty -Path $tsPath -Name "TouchMode" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
-          New-ItemProperty -Path $tsPath -Name "EnableTouchInjection" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
-
-          Start-Process -FilePath $ad -ArgumentList "--restart-service" -Wait
-
-      - name: Install Opera GX Lightweight
-        run: |
-          $gxDst = "$env:TEMP\OperaGXSetup.exe"
-          Start-Process -FilePath $gxDst -ArgumentList "--silent=1", "--allusers=1", "--launchbrowser=0", "--desktopshortcut=1" -Wait
-          Remove-Item $gxDst -ErrorAction SilentlyContinue
-
-          $operaExe = "$env:ProgramFiles\Opera GX\opera.exe"
-          if (-not (Test-Path $operaExe)) { $operaExe = "$env:ProgramFiles (x86)\Opera GX\opera.exe" }
-
-          $targetUrl = "https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon"
-          $launchArgs = "`"$targetUrl`" --no-first-run --disable-infobars"
+          cmd.exe /c "echo ${{ env.ANYDESK_PASS }} | `"$ad`" --set-password"  New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableUIADesktopToggle" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue  $tsPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations" New-ItemProperty -Path $tsPath -Name "TouchMode" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue New-ItemProperty -Path $tsPath -Name "EnableTouchInjection" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue  Start-Process -FilePath $ad -ArgumentList "--restart-service" -Wait  - name: Install Opera GX Lightweight run: \vert{} $gxDst = "$env:TEMP\OperaGXSetup.exe" Start-Process -FilePath $gxDst -ArgumentList "--silent=1", "--allusers=1", "--launchbrowser=0", "--desktopshortcut=1" -Wait Remove-Item $gxDst -ErrorAction SilentlyContinue  $operaExe = "$env:ProgramFiles\Opera GX\opera.exe" if (-not (Test-Path $operaExe)) { $operaExe = "$env:ProgramFiles (x86)\Opera GX\opera.exe" }  $targetUrl = "https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon" $launchArgs = "`"$targetUrl`" --no-first-run --disable-infobars"
 
           $WshShell = New-Object -ComObject WScript.Shell
           $Shortcut = $WshShell.CreateShortcut("$env:USERPROFILE\Desktop\Opera GX.lnk")
@@ -107,7 +86,7 @@ jobs:
           $shell = New-Object -ComObject Shell.Application
           $shell.MinimizeAll()
 
-      - name: Fetch and Display AnyDesk Connection Address
+      - name: Fetch, Display and Notify AnyDesk Address
         run: |
           $confPath = "C:\ProgramData\AnyDesk\system.conf"
           $cleanId = ""
@@ -123,50 +102,28 @@ jobs:
               Start-Sleep -Seconds 3
           }
 
-          $ESC = [char]27
-          $Green = "$ESC[32m"
-          $Yellow = "$ESC[33m"
-          $Red = "$ESC[31m"
-          $Reset = "$ESC[0m"
+          Write-Host "===================================================="
+          Write-Host "        ANYDESK CLOUD MACHINE IS READY TO CONNECT     "
+          Write-Host "===================================================="
+          Write-Host " CONNECTION ID : $cleanId"
+          Write-Host " PASSWORD      : ${{ env.ANYDESK_PASS }}"
+          Write-Host "===================================================="
 
-          Write-Host "${Green}====================================================${Reset}"
-          Write-Host "${Green}        ANYDESK CLOUD MACHINE IS READY TO CONNECT     ${Reset}"
-          Write-Host "${Green}====================================================${Reset}"
-          Write-Host "${Yellow} CONNECTION ID : ${Red}${cleanId}${Reset}"
-          Write-Host "${Yellow} PASSWORD      : ${Red}${{ env.ANYDESK_PASS }}${Reset}"
-          Write-Host "${Green}====================================================${Reset}"
-
-      - name: Keep alive and Chain Next Session
-        run: |
-          $days = [double]"${{ env.RUNTIME_DAYS }}"
-          $mins = [int]($days * 1440)
-          $end = (Get-Date).AddMinutes($mins)
-
-          while ((Get-Date) -lt $end) {
-            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Active until " + $end.ToString("HH:mm:ss"))
-            Start-Sleep -Seconds 60
-          }
-
-          if ("${{ env.AUTO_CHAIN }}".ToLower() -ne "true") {
-            Write-Host "AUTO_CHAIN is disabled. Stopping session chain."
-            return
-          }
-
-          $repo = "${{ github.repository }}"
-          $token = "${{ env.GH_TRIGGER_TOKEN }}"
-          if (-not [string]::IsNullOrWhiteSpace($repo) -and -not [string]::IsNullOrWhiteSpace($token)) {
-            try {
-              $headers = @{
-                Authorization = "Bearer $token"
-                Accept        = "application/vnd.github+json"
-              }
-              $body = @{
-                ref    = "${{ github.ref_name }}"
-                inputs = @{ runtime_days = "$days" }
+          if (-not [string]::IsNullOrWhiteSpace("${{ env.DISCORD_WEBHOOK }}")) {
+              $msg = @{
+                  content = "**Nueva PC Windows lista**`n**ID AnyDesk:** ``$cleanId```n**Pass:** ``${{ env.ANYDESK_PASS }}``"
               } | ConvertTo-Json
-              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches" -Headers $headers -Body $body | Out-Null
-              Write-Host "Next AnyDesk workflow session queued."
-            } catch {
-              Write-Host "Could not auto-queue next workflow: $($_.Exception.Message)"
-            }
+              try {
+                  Invoke-RestMethod -Method Post -Uri "${{ env.DISCORD_WEBHOOK }}" -ContentType "application/json" -Body $msg | Out-Null
+                  Write-Host "ID enviado a Discord."
+              } catch {
+                  Write-Host "Error enviando a Discord: $($_.Exception.Message)"
+              }
+          }
+
+      - name: Keep alive Infinite Loop
+        run: |
+          while ($true) {
+            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Mode: Infinite")
+            Start-Sleep -Seconds 60
           }
