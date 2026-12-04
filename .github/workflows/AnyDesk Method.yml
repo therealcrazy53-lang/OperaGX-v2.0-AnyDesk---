@@ -57,8 +57,18 @@ jobs:
           }
 
       - name: Set Comfortable Desktop Resolution (1366x768)
+        timeout-minutes: 1
         run: |
-          Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction SilentlyContinue
+          Write-Host "Aplicando configuración de pantalla 1366x768..."
+          New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration" -Force -ErrorAction SilentlyContinue | Out-Null
+          try {
+            $job = Start-Job -ScriptBlock { Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction SilentlyContinue }
+            Wait-Job $job -Timeout 10 | Out-Null
+            Stop-Job $job -ErrorAction SilentlyContinue
+            Remove-Job $job -Force -ErrorAction SilentlyContinue
+          } catch {
+            Write-Host "Set-DisplayResolution omitido, continuando..."
+          }
 
       - name: Download and Install StarDesk + Opera GX
         run: |
