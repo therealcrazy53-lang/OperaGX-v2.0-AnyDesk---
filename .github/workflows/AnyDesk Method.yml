@@ -70,36 +70,38 @@ jobs:
             Write-Host "Set-DisplayResolution omitido, continuando..."
           }
 
-      - name: Download and Install StarDesk + Opera GX
+      - name: Download and Install StarDesk
         run: |
-          $sdUrl = "https://download.stardesk.net/StarDesk_Setup.exe"
           $sdExe = "$env:TEMP\StarDesk_Setup.exe"
-          $gxUrl = "https://net.geo.opera.com/opera_gx/stable/windows?utm_source=inf&utm_medium=gx"
-          $gxDst = "$env:TEMP\OperaGXSetup.exe"
+          $sdUrls = @(
+            "https://www.stardesk.net/download",
+            "https://dl.stardesk.net/StarDesk_Setup.exe",
+            "https://download.stardesk.com/StarDesk_Setup.exe"
+          )
 
-          $jobSd = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $sdUrl, $sdExe
-          $jobGx = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $gxUrl, $gxDst
+          $downloaded = $false
+          foreach ($url in $sdUrls) {
+            try {
+              Write-Host "Probando descarga desde: $url"
+              Invoke-WebRequest -Uri $url -OutFile $sdExe -UseBasicParsing -TimeoutSec 20
+              if ((Test-Path $sdExe) -and ((Get-Item $sdExe).Length -gt 100000)) {
+                $downloaded = $true
+                Write-Host "Instalador descargado correctamente."
+                break
+              }
+            } catch {
+              Write-Host "Fallo en $url : $($_.Exception.Message)"
+            }
+          }
 
-          Wait-Job $jobSd, $jobGx | Out-Null
-          Receive-Job $jobSd, $jobGx | Out-Null
-          Remove-Job $jobSd, $jobGx -Force
-
-          Start-Process -FilePath $sdExe -ArgumentList "/S" -Wait
-          Remove-Item $sdExe -ErrorAction SilentlyContinue
-
-          Start-Process -FilePath $gxDst -ArgumentList "--silent=1", "--allusers=1", "--launchbrowser=0", "--desktopshortcut=1" -Wait
-          Remove-Item $gxDst -ErrorAction SilentlyContinue
-
-          $operaExe = "$env:ProgramFiles\Opera GX\opera.exe"
-          if (-not (Test-Path $operaExe)) { $operaExe = "$env:ProgramFiles (x86)\Opera GX\opera.exe" }
-          $WshShell = New-Object -ComObject WScript.Shell
-          $Shortcut = $WshShell.CreateShortcut("$env:USERPROFILE\Desktop\Opera GX.lnk")
-          $Shortcut.TargetPath = $operaExe
-          $Shortcut.Arguments = "--no-first-run --disable-infobars"
-          $Shortcut.Save()
-
-          Start-Sleep -Seconds 3
-          Get-Process *StarDesk* -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
+          if ($downloaded) {
+            Start-Process -FilePath $sdExe -ArgumentList "/S" -Wait -ErrorAction SilentlyContinue
+            Remove-Item $sdExe -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+            Get-Process *StarDesk* -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
+          } else {
+            Write-Host "Ninguna URL directa de StarDesk respondió; se omite instalación automática sin frenar la sesión."
+          }
 
       - name: Show Status and Notify Discord
         run: |
@@ -114,7 +116,7 @@ jobs:
 
           if (-not [string]::IsNullOrWhiteSpace("${{ env.DISCORD_WEBHOOK }}")) {
               $msg = @{
-                  content = "**PC StarDesk Lista (Turno $currSess/$maxSessions)**`n**Pass:** ``${{ env.VM_PASS }}```nAbrí la app **StarDesk** para conectarte."
+                  content = "**PC StarDesk Lista (Turno $currSess/$maxSessions)**`n**Pass:** ``${{ env.VM_PASS }}```nAbrí **StarDesk** para conectarte."
               } | ConvertTo-Json
               try {
                   Invoke-RestMethod -Method Post -Uri "${{ env.DISCORD_WEBHOOK }}" -ContentType "application/json" -Body $msg | Out-Null
