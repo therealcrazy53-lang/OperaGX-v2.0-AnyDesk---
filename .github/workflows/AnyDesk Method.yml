@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       runtime_days:
-        description: "Duración configurada en días"
+        description: "Duración de la sesión en días"
         required: false
         default: "7"
         type: string
@@ -26,21 +26,8 @@ jobs:
       RUNTIME_DAYS: ${{ inputs.runtime_days || '7' }}
       GH_TRIGGER_TOKEN: ${{ secrets.GH_PAT || github.token }}
       AUTO_CHAIN: ${{ vars.AUTO_CHAIN || 'true' }}
-      WORKFLOW_REF: ${{ github.workflow_ref }}
 
     steps:
-      - name: Configure Session Parameters
-        id: cfg
-        run: |
-          $days = "${{ env.RUNTIME_DAYS }}"
-          $mins = 335
-
-          Write-Host "Password default : ${{ env.ANYDESK_PASS }}"
-          Write-Host "Configured days  : $days"
-          Write-Host "Runner slice     : $mins minutes (auto-chaining)"
-
-          "slice_mins=$mins" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
       - name: Tune Windows Power and UI Responsiveness
         run: |
           Write-Host "Tuning power plan and desktop shortcuts..."
@@ -147,16 +134,16 @@ jobs:
           Write-Host "${Green}====================================================${Reset}"
           Write-Host "${Yellow} CONNECTION ID : ${Red}${cleanId}${Reset}"
           Write-Host "${Yellow} PASSWORD      : ${Red}${{ env.ANYDESK_PASS }}${Reset}"
-          Write-Host "${Yellow} MODE          : ${Red}7d / AUTO-CHAIN${Reset}"
           Write-Host "${Green}====================================================${Reset}"
 
       - name: Keep alive and Chain Next Session
         run: |
-          $mins = [int]"${{ steps.cfg.outputs.slice_mins }}"
+          $days = [double]"${{ env.RUNTIME_DAYS }}"
+          $mins = [int]($days * 1440)
           $end = (Get-Date).AddMinutes($mins)
 
           while ((Get-Date) -lt $end) {
-            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Session ends " + $end.ToString("HH:mm:ss"))
+            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Active until " + $end.ToString("HH:mm:ss"))
             Start-Sleep -Seconds 60
           }
 
@@ -167,10 +154,6 @@ jobs:
 
           $repo = "${{ github.repository }}"
           $token = "${{ env.GH_TRIGGER_TOKEN }}"
-          $wfFile = ($env:WORKFLOW_REF -split "/")[2]
-          if ([string]::IsNullOrWhiteSpace($wfFile)) { $wfFile = "AnyDesk%20Method.yml" }
-          $wfEncoded = [Uri]::EscapeDataString($wfFile)
-
           if (-not [string]::IsNullOrWhiteSpace($repo) -and -not [string]::IsNullOrWhiteSpace($token)) {
             try {
               $headers = @{
@@ -179,11 +162,9 @@ jobs:
               }
               $body = @{
                 ref    = "${{ github.ref_name }}"
-                inputs = @{
-                  runtime_days = "${{ env.RUNTIME_DAYS }}"
-                }
+                inputs = @{ runtime_days = "$days" }
               } | ConvertTo-Json
-              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/actions/workflows/$wfEncoded/dispatches" -Headers $headers -Body $body | Out-Null
+              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches" -Headers $headers -Body $body | Out-Null
               Write-Host "Next AnyDesk workflow session queued."
             } catch {
               Write-Host "Could not auto-queue next workflow: $($_.Exception.Message)"
