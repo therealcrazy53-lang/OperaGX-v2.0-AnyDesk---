@@ -1,4 +1,4 @@
-name: AnyDesk
+name: Moonlight Cloud PC
 
 on:
   workflow_dispatch:
@@ -18,25 +18,26 @@ defaults:
     shell: pwsh
 
 jobs:
-  rdp:
+  moonlight:
     runs-on: windows-latest
     timeout-minutes: 350
     env:
-      ANYDESK_PASS: ${{ secrets.ANYDESK_PASS || 'Pass@1234' }}
+      VM_PASS: ${{ secrets.ANYDESK_PASS || 'Pass@1234' }}
+      TAILSCALE_KEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK || '' }}
       RUNTIME_MINUTES: ${{ inputs.runtime_minutes || '335' }}
       GH_TRIGGER_TOKEN: ${{ secrets.GH_PAT || github.token }}
       AUTO_CHAIN: ${{ vars.AUTO_CHAIN || 'true' }}
 
     steps:
-      - name: Tune Windows Power, CPU Priority and UI Responsiveness
+      - name: Tune Windows Power and UI Responsiveness
         run: |
-          Write-Host "Tuning power plan, visuals and desktop..."
+          Write-Host "Optimizando energía y rendimiento visual..."
           powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>$null
 
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" -Name "VisualFXSetting" -Type DWord -Value 2 -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKCU:\Control Panel\Desktop\WindowMetrics" -Name "MinAnimate" -Type String -Value "0" -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKCU:\System\GameConfigStore" -Name "GameDVR_Enabled" -Type DWord -Value 0 -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Name "EnableTransparency" -Type DWord -Value 0 -ErrorAction SilentlyContinue
 
           $publicDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
           $userDesktop = "$env:USERPROFILE\Desktop"
@@ -46,94 +47,104 @@ jobs:
               if (Test-Path "$userDesktop\$target") { Remove-Item "$userDesktop\$target" -Force -ErrorAction SilentlyContinue }
           }
 
-      - name: Set Low-Latency Resolution (1152x648)
+      - name: Set Low-Latency Resolution (1280x720)
         run: |
-          Set-DisplayResolution -Width 1152 -Height 648 -Force -ErrorAction SilentlyContinue
+          Set-DisplayResolution -Width 1280 -Height 720 -Force -ErrorAction SilentlyContinue
 
-      - name: Parallel Download of AnyDesk and Opera GX
+      - name: Install and Connect Tailscale
         run: |
-          $adUrl = "https://download.anydesk.com/AnyDesk.exe"
-          $adDst = "$env:TEMP\AnyDesk.exe"
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe"
+          $tsExe = "$env:TEMP\tailscale.exe"
+          Invoke-WebRequest -Uri $tsUrl -OutFile $tsExe -UseBasicParsing
+          Start-Process -FilePath $tsExe -ArgumentList "/quiet" -Wait
+          Remove-Item $tsExe -ErrorAction SilentlyContinue
+
+          $env:Path += ";C:\Program Files\Tailscale"
+          tailscale up --authkey="${{ env.TAILSCALE_KEY }}" --hostname="github-moonlight" --unattended
+          Start-Sleep -Seconds 3
+
+      - name: Download and Install Sunshine Host + Opera GX
+        run: |
+          $sunUrl = "https://github.com/LizardByte/Sunshine/releases/latest/download/sunshine-windows-installer.exe"
+          $sunExe = "$env:TEMP\sunshine-installer.exe"
           $gxUrl = "https://net.geo.opera.com/opera_gx/stable/windows?utm_source=inf&utm_medium=gx"
           $gxDst = "$env:TEMP\OperaGXSetup.exe"
 
-          $jobAd = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $adUrl, $adDst
+          $jobSun = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $sunUrl, $sunExe
           $jobGx = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $gxUrl, $gxDst
 
-          Wait-Job $jobAd, $jobGx | Out-Null
-          Receive-Job $jobAd, $jobGx | Out-Null
-          Remove-Job $jobAd, $jobGx -Force
+          Wait-Job $jobSun, $jobGx | Out-Null
+          Receive-Job $jobSun, $jobGx | Out-Null
+          Remove-Job $jobSun, $jobGx -Force
 
-      - name: Install and Configure AnyDesk for Low Latency
-        run: |
-          $adDst = "$env:TEMP\AnyDesk.exe"
-          $installDir = "C:\Program Files (x86)\AnyDesk"
-          if (-not (Test-Path $installDir)) { New-Item -ItemType Directory -Path $installDir -Force | Out-Null }
+          # Instalar Sunshine silenciosamente
+          Start-Process -FilePath $sunExe -ArgumentList "/S" -Wait
+          Remove-Item $sunExe -ErrorAction SilentlyContinue
 
-          Start-Process $adDst -ArgumentList "--install `"$installDir`"", "--silent", "--start-with-win" -Wait
-          Remove-Item $adDst -ErrorAction SilentlyContinue
-
-          $ad = "$installDir\AnyDesk.exe"
-          if (-not (Test-Path $ad)) { $ad = "C:\Program Files\AnyDesk\AnyDesk.exe" }
-
-          cmd.exe /c "echo ${{ env.ANYDESK_PASS }} | `"$ad`" --set-password"
-
-          New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableUIADesktopToggle" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
-
-          $tsPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations"
-          New-ItemProperty -Path $tsPath -Name "TouchMode" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
-          New-ItemProperty -Path $tsPath -Name "EnableTouchInjection" -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
-
-          Start-Process -FilePath $ad -ArgumentList "--restart-service" -Wait
-          Start-Sleep -Seconds 2
-          Get-Process AnyDesk -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
-
-      - name: Install Opera GX (Shortcut Ready, No Auto-Launch Lag)
-        run: |
-          $gxDst = "$env:TEMP\OperaGXSetup.exe"
+          # Instalar Opera GX sin abrirlo de golpe
           Start-Process -FilePath $gxDst -ArgumentList "--silent=1", "--allusers=1", "--launchbrowser=0", "--desktopshortcut=1" -Wait
           Remove-Item $gxDst -ErrorAction SilentlyContinue
 
           $operaExe = "$env:ProgramFiles\Opera GX\opera.exe"
           if (-not (Test-Path $operaExe)) { $operaExe = "$env:ProgramFiles (x86)\Opera GX\opera.exe" }
-
-          $targetUrl = "https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon"
-          $launchArgs = "`"$targetUrl`" --no-first-run --disable-infobars"
-
           $WshShell = New-Object -ComObject WScript.Shell
           $Shortcut = $WshShell.CreateShortcut("$env:USERPROFILE\Desktop\Opera GX.lnk")
           $Shortcut.TargetPath = $operaExe
-          $Shortcut.Arguments = $launchArgs
+          $Shortcut.Arguments = "--no-first-run --disable-infobars"
           $Shortcut.Save()
 
-      - name: Fetch and Display AnyDesk Connection Address
+      - name: Configure Sunshine Credentials and Start Service
         run: |
-          $confPath = "C:\ProgramData\AnyDesk\system.conf"
-          $cleanId = ""
+          $sunDir = "C:\Program Files\Sunshine"
+          $sunBin = "$sunDir\sunshine.exe"
+          $confDir = "$sunDir\config"
+          if (-not (Test-Path $confDir)) { New-Item -ItemType Directory -Path $confDir -Force | Out-Null }
 
-          for ($i = 1; $i -le 12; $i++) {
-              if (Test-Path $confPath) {
-                  $content = Get-Content $confPath -Raw
-                  if ($content -match 'ad\.anynet\.id=(\d+)') {
-                      $cleanId = $Matches[1]
-                      break
-                  }
+          # Configurar codificación rápida por software (x264 ultrafast) para VMs sin GPU
+          @"
+          encoder = software
+          sw_preset = ultrafast
+          sw_tune = zerolatency
+          fps = [60]
+          resolutions = [1280x720]
+          "@ | Out-File -FilePath "$confDir\sunshine.conf" -Encoding ascii
+
+          # Crear credenciales web de Sunshine
+          & $sunBin --creds admin "${{ env.VM_PASS }}"
+
+          # Abrir puertos en el firewall de Windows para Moonlight
+          New-NetFirewallRule -DisplayName "Sunshine TCP" -Direction Inbound -Protocol TCP -LocalPort 47984,47989,47990,48010 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "Sunshine UDP" -Direction Inbound -Protocol UDP -LocalPort 47998,47999,48000,48002,48010 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+
+          # Iniciar servicio o proceso de Sunshine con prioridad alta
+          Start-Process -FilePath $sunBin -WorkingDirectory $sunDir
+          Start-Sleep -Seconds 4
+          Get-Process sunshine -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
+
+      - name: Display Connection Info and Notify Discord
+        run: |
+          $env:Path += ";C:\Program Files\Tailscale"
+          $tsIp = (tailscale ip -4).Trim()
+
+          Write-Host "===================================================="
+          Write-Host "      MOONLIGHT CLOUD MACHINE LISTA PARA CONECTAR   "
+          Write-Host "===================================================="
+          Write-Host " IP EN MOONLIGHT : $tsIp"
+          Write-Host " WEB PIN URL     : https://${tsIp}:47990"
+          Write-Host " USUARIO WEB     : admin"
+          Write-Host " CONTRASEÑA      : ${{ env.VM_PASS }}"
+          Write-Host "===================================================="
+
+          if (-not [string]::IsNullOrWhiteSpace("${{ env.DISCORD_WEBHOOK }}")) {
+              $msg = @{
+                  content = "**PC Moonlight Lista**`n**IP para Moonlight:** ``$tsIp```n**Panel PIN:** https://${tsIp}:47990`n**User:** ``admin`` | **Pass:** ``${{ env.VM_PASS }}``"
+              } | ConvertTo-Json
+              try {
+                  Invoke-RestMethod -Method Post -Uri "${{ env.DISCORD_WEBHOOK }}" -ContentType "application/json" -Body $msg | Out-Null
+              } catch {
+                  Write-Host "Error enviando a Discord: $($_.Exception.Message)"
               }
-              Start-Sleep -Seconds 3
           }
-
-          $ESC = [char]27
-          $Green = "$ESC[32m"
-          $Yellow = "$ESC[33m"
-          $Red = "$ESC[31m"
-          $Reset = "$ESC[0m"
-
-          Write-Host "${Green}====================================================${Reset}"
-          Write-Host "${Green}        ANYDESK CLOUD MACHINE IS READY TO CONNECT     ${Reset}"
-          Write-Host "${Green}====================================================${Reset}"
-          Write-Host "${Yellow} CONNECTION ID : ${Red}${cleanId}${Reset}"
-          Write-Host "${Yellow} PASSWORD      : ${Red}${{ env.ANYDESK_PASS }}${Reset}"
-          Write-Host "${Green}====================================================${Reset}"
 
       - name: Keep alive and Chain Next Session
         run: |
@@ -142,12 +153,12 @@ jobs:
           $end = (Get-Date).AddMinutes($mins)
 
           while ((Get-Date) -lt $end) {
-            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Active until " + $end.ToString("HH:mm:ss"))
+            Write-Host ("Moonlight VM Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Activa hasta " + $end.ToString("HH:mm:ss"))
             Start-Sleep -Seconds 60
           }
 
           if ("${{ env.AUTO_CHAIN }}".ToLower() -ne "true") {
-            Write-Host "AUTO_CHAIN is disabled. Stopping session chain."
+            Write-Host "AUTO_CHAIN desactivado."
             return
           }
 
@@ -163,9 +174,9 @@ jobs:
                 ref    = "${{ github.ref_name }}"
                 inputs = @{ runtime_minutes = "$mins" }
               } | ConvertTo-Json
-              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches" -Headers $headers -Body $body | Out-Null
-              Write-Host "Next AnyDesk workflow session queued."
+              Invoke-RestMethod -Method Post -Uri "[https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches](https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches)" -Headers $headers -Body $body | Out-Null
+              Write-Host "Siguiente sesión Moonlight encolada."
             } catch {
-              Write-Host "Could not auto-queue next workflow: $($_.Exception.Message)"
+              Write-Host "Error encadenando sesión: $($_.Exception.Message)"
             }
           }
