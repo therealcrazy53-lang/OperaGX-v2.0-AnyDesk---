@@ -1,4 +1,4 @@
-name: StarDesk Cloud PC
+name: AnyDesk Cloud PC
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ defaults:
     shell: pwsh
 
 jobs:
-  stardesk:
+  anydesk:
     runs-on: windows-latest
     timeout-minutes: 350
     env:
@@ -37,7 +37,7 @@ jobs:
     steps:
       - name: Tune Windows Power and Desktop Readability
         run: |
-          Write-Host "Ajustando energía, escalado y escritorio..."
+          Write-Host "Ajustando energía, escalado y limpieza de escritorio..."
           powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>$null
 
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" -Name "VisualFXSetting" -Type DWord -Value 2 -ErrorAction SilentlyContinue
@@ -59,7 +59,7 @@ jobs:
       - name: Set Comfortable Desktop Resolution (1366x768)
         timeout-minutes: 1
         run: |
-          Write-Host "Aplicando configuración de pantalla 1366x768..."
+          Write-Host "Aplicando resolución 1366x768..."
           New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration" -Force -ErrorAction SilentlyContinue | Out-Null
           try {
             $job = Start-Job -ScriptBlock { Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction SilentlyContinue }
@@ -70,23 +70,21 @@ jobs:
             Write-Host "Set-DisplayResolution omitido, continuando..."
           }
 
-      - name: Download and Install StarDesk
+      - name: Download, Configure and Start AnyDesk
         run: |
-          $sdExe = "$env:TEMP\StarDesk_Setup.exe"
-          $sdUrls = @(
-            "https://www.stardesk.net/download",
-            "https://dl.stardesk.net/StarDesk_Setup.exe",
-            "https://download.stardesk.com/StarDesk_Setup.exe"
+          $adExe = "$env:TEMP\AnyDesk.exe"
+          $adUrls = @(
+            "https://download.anydesk.com/AnyDesk.exe",
+            "https://download.anydesk.com/windows/AnyDesk.exe"
           )
 
           $downloaded = $false
-          foreach ($url in $sdUrls) {
+          foreach ($url in $adUrls) {
             try {
-              Write-Host "Probando descarga desde: $url"
-              Invoke-WebRequest -Uri $url -OutFile $sdExe -UseBasicParsing -TimeoutSec 20
-              if ((Test-Path $sdExe) -and ((Get-Item $sdExe).Length -gt 100000)) {
+              Write-Host "Descargando AnyDesk desde: $url"
+              Invoke-WebRequest -Uri $url -OutFile $adExe -UseBasicParsing -TimeoutSec 25
+              if ((Test-Path $adExe) -and ((Get-Item $adExe).Length -gt 500000)) {
                 $downloaded = $true
-                Write-Host "Instalador descargado correctamente."
                 break
               }
             } catch {
@@ -94,29 +92,59 @@ jobs:
             }
           }
 
-          if ($downloaded) {
-            Start-Process -FilePath $sdExe -ArgumentList "/S" -Wait -ErrorAction SilentlyContinue
-            Remove-Item $sdExe -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 3
-            Get-Process *StarDesk* -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
-          } else {
-            Write-Host "Ninguna URL directa de StarDesk respondió; se omite instalación automática sin frenar la sesión."
+          if (-not $downloaded) {
+            throw "No se pudo descargar AnyDesk.exe"
           }
+
+          Start-Process -FilePath $adExe -ArgumentList "--install", "C:\AnyDesk", "--start-with-win", "--silent" -Wait -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 4
+
+          $adBin = "C:\AnyDesk\AnyDesk.exe"
+          if (-not (Test-Path $adBin)) { $adBin = $adExe }
+
+          # Configura acceso no supervisado con contraseña fija "u"
+          try {
+            "${{ env.VM_PASS }}" | & $adBin --set-password | Out-Null
+          } catch {
+            Write-Host "Nota al fijar contraseña por CLI: $($_.Exception.Message)"
+          }
+
+          Start-Process -FilePath $adBin -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 5
+
+          $adId = ""
+          for ($i = 0; $i -lt 10; $i++) {
+            try {
+              $idOut = (& $adBin --get-id 2>$null) -join ""
+              $cleanId = ($idOut -replace "[^0-9]", "").Trim()
+              if ($cleanId.Length -ge 7) {
+                $adId = $cleanId
+                break
+              }
+            } catch {}
+            Start-Sleep -Seconds 2
+          }
+
+          if ([string]::IsNullOrWhiteSpace($adId)) { $adId = "Revisar ventana de AnyDesk en la VM" }
+          "AD_ID=$adId" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-Process *AnyDesk* -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
 
       - name: Show Status and Notify Discord
         run: |
           $totalHrs = [int]"${{ env.TOTAL_HOURS }}"
           $maxSessions = [math]::Ceiling(($totalHrs * 60) / 335)
           $currSess = [int]"${{ env.CURRENT_SESSION }}"
+          $idDisplay = if ([string]::IsNullOrWhiteSpace("${{ env.AD_ID }}")) { "No detectado" } else { "${{ env.AD_ID }}" }
 
           Write-Host "===================================================="
-          Write-Host "  STARDESK CLOUD PC (1366x768) - TURNO $currSess/$maxSessions"
-          Write-Host "  CONTRASEÑA RÁPIDA: ${{ env.VM_PASS }}"
+          Write-Host "  ANYDESK CLOUD PC (1366x768) - TURNO $currSess/$maxSessions"
+          Write-Host "  ID ANYDESK: $idDisplay"
+          Write-Host "  CONTRASEÑA: ${{ env.VM_PASS }}"
           Write-Host "===================================================="
 
           if (-not [string]::IsNullOrWhiteSpace("${{ env.DISCORD_WEBHOOK }}")) {
               $msg = @{
-                  content = "**PC StarDesk Lista (Turno $currSess/$maxSessions)**`n**Pass:** ``${{ env.VM_PASS }}```nAbrí **StarDesk** para conectarte."
+                  content = "**PC AnyDesk Lista (Turno $currSess/$maxSessions)**`n**ID:** ``$idDisplay```n**Pass:** ``${{ env.VM_PASS }}```nResolución: `1366x768`"
               } | ConvertTo-Json
               try {
                   Invoke-RestMethod -Method Post -Uri "${{ env.DISCORD_WEBHOOK }}" -ContentType "application/json" -Body $msg | Out-Null
@@ -155,7 +183,7 @@ jobs:
                     current_session = "$nextSess"
                   }
                 } | ConvertTo-Json
-                Invoke-RestMethod -Method Post -Uri "[https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches](https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches)" -Headers $headers -Body $body | Out-Null
+                Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches" -Headers $headers -Body $body | Out-Null
                 Write-Host "Turno $nextSess/$maxSessions encolado."
               } catch {
                 Write-Host "Error encadenando turno ${nextSess}: $($_.Exception.Message)"
