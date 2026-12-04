@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       runtime_minutes:
-        description: "Referencia de turno (el bucle corre en tiempo infinito)"
+        description: "Duración de la sesión en minutos"
         required: false
-        default: "infinite"
+        default: "900"
         type: string
 
 permissions:
@@ -20,10 +20,11 @@ defaults:
 jobs:
   rdp:
     runs-on: windows-latest
-    timeout-minutes: 360
+    timeout-minutes: 900
     env:
       ANYDESK_PASS: ${{ secrets.ANYDESK_PASS || 'Pass' }}
       DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK || '' }}
+      RUNTIME_MINUTES: ${{ inputs.runtime_minutes || '900' }}
       GH_TRIGGER_TOKEN: ${{ secrets.GH_PAT || github.token }}
       AUTO_CHAIN: ${{ vars.AUTO_CHAIN || 'true' }}
 
@@ -121,9 +122,12 @@ jobs:
               }
           }
 
-      - name: Keep alive Infinite Loop
+      - name: Keep alive and Chain Next Session
         run: |
-          while ($true) {
-            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Mode: Infinite")
+          $mins = [int]"${{ env.RUNTIME_MINUTES }}"
+          $end = (Get-Date).AddMinutes($mins)
+
+          while ((Get-Date) -lt $end) {
+            Write-Host ("Cloud PC Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Active until " + $end.ToString("HH:mm:ss"))
             Start-Sleep -Seconds 60
           }
