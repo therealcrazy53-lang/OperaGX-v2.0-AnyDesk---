@@ -1,12 +1,17 @@
-name: Moonlight Cloud PC
+name: StarDesk Cloud PC
 
 on:
   workflow_dispatch:
     inputs:
-      runtime_minutes:
-        description: "Duración de la sesión en minutos (máx. recomendado: 340)"
+      total_hours:
+        description: "Duración total en horas (24 para 1 día)"
         required: false
-        default: "335"
+        default: "24"
+        type: string
+      current_session:
+        description: "Turno actual (dejar en 1 al iniciar)"
+        required: false
+        default: "1"
         type: string
 
 permissions:
@@ -18,26 +23,30 @@ defaults:
     shell: pwsh
 
 jobs:
-  moonlight:
+  stardesk:
     runs-on: windows-latest
     timeout-minutes: 350
     env:
-      VM_PASS: ${{ secrets.ANYDESK_PASS || 'Pass@1234' }}
-      TAILSCALE_KEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+      VM_PASS: "u"
       DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK || '' }}
-      RUNTIME_MINUTES: ${{ inputs.runtime_minutes || '335' }}
+      TOTAL_HOURS: ${{ inputs.total_hours || '24' }}
+      CURRENT_SESSION: ${{ inputs.current_session || '1' }}
       GH_TRIGGER_TOKEN: ${{ secrets.GH_PAT || github.token }}
       AUTO_CHAIN: ${{ vars.AUTO_CHAIN || 'true' }}
 
     steps:
-      - name: Tune Windows Power and UI Responsiveness
+      - name: Tune Windows Power and Desktop Readability
         run: |
-          Write-Host "Optimizando energía y rendimiento visual..."
+          Write-Host "Ajustando energía, escalado y escritorio..."
           powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>$null
 
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" -Name "VisualFXSetting" -Type DWord -Value 2 -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKCU:\Control Panel\Desktop\WindowMetrics" -Name "MinAnimate" -Type String -Value "0" -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKCU:\System\GameConfigStore" -Name "GameDVR_Enabled" -Type DWord -Value 0 -ErrorAction SilentlyContinue
+
+          New-Item -Path "HKCU:\Control Panel\Desktop" -Force | Out-Null
+          Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "LogPixels" -Type DWord -Value 96 -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "Win8DpiScaling" -Type DWord -Value 1 -ErrorAction SilentlyContinue
 
           $publicDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
           $userDesktop = "$env:USERPROFILE\Desktop"
@@ -47,41 +56,27 @@ jobs:
               if (Test-Path "$userDesktop\$target") { Remove-Item "$userDesktop\$target" -Force -ErrorAction SilentlyContinue }
           }
 
-      - name: Set Low-Latency Resolution (1280x720)
+      - name: Set Comfortable Desktop Resolution (1366x768)
         run: |
-          Set-DisplayResolution -Width 1280 -Height 720 -Force -ErrorAction SilentlyContinue
+          Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction SilentlyContinue
 
-      - name: Install and Connect Tailscale
+      - name: Download and Install StarDesk + Opera GX
         run: |
-          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe"
-          $tsExe = "$env:TEMP\tailscale.exe"
-          Invoke-WebRequest -Uri $tsUrl -OutFile $tsExe -UseBasicParsing
-          Start-Process -FilePath $tsExe -ArgumentList "/quiet" -Wait
-          Remove-Item $tsExe -ErrorAction SilentlyContinue
-
-          $env:Path += ";C:\Program Files\Tailscale"
-          tailscale up --authkey="${{ env.TAILSCALE_KEY }}" --hostname="github-moonlight" --unattended
-          Start-Sleep -Seconds 3
-
-      - name: Download and Install Sunshine Host + Opera GX
-        run: |
-          $sunUrl = "https://github.com/LizardByte/Sunshine/releases/latest/download/sunshine-windows-installer.exe"
-          $sunExe = "$env:TEMP\sunshine-installer.exe"
+          $sdUrl = "https://download.stardesk.net/StarDesk_Setup.exe"
+          $sdExe = "$env:TEMP\StarDesk_Setup.exe"
           $gxUrl = "https://net.geo.opera.com/opera_gx/stable/windows?utm_source=inf&utm_medium=gx"
           $gxDst = "$env:TEMP\OperaGXSetup.exe"
 
-          $jobSun = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $sunUrl, $sunExe
+          $jobSd = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $sdUrl, $sdExe
           $jobGx = Start-Job -ScriptBlock { param($u, $d) Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing } -ArgumentList $gxUrl, $gxDst
 
-          Wait-Job $jobSun, $jobGx | Out-Null
-          Receive-Job $jobSun, $jobGx | Out-Null
-          Remove-Job $jobSun, $jobGx -Force
+          Wait-Job $jobSd, $jobGx | Out-Null
+          Receive-Job $jobSd, $jobGx | Out-Null
+          Remove-Job $jobSd, $jobGx -Force
 
-          # Instalar Sunshine silenciosamente
-          Start-Process -FilePath $sunExe -ArgumentList "/S" -Wait
-          Remove-Item $sunExe -ErrorAction SilentlyContinue
+          Start-Process -FilePath $sdExe -ArgumentList "/S" -Wait
+          Remove-Item $sdExe -ErrorAction SilentlyContinue
 
-          # Instalar Opera GX sin abrirlo de golpe
           Start-Process -FilePath $gxDst -ArgumentList "--silent=1", "--allusers=1", "--launchbrowser=0", "--desktopshortcut=1" -Wait
           Remove-Item $gxDst -ErrorAction SilentlyContinue
 
@@ -93,51 +88,23 @@ jobs:
           $Shortcut.Arguments = "--no-first-run --disable-infobars"
           $Shortcut.Save()
 
-      - name: Configure Sunshine Credentials and Start Service
+          Start-Sleep -Seconds 3
+          Get-Process *StarDesk* -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
+
+      - name: Show Status and Notify Discord
         run: |
-          $sunDir = "C:\Program Files\Sunshine"
-          $sunBin = "$sunDir\sunshine.exe"
-          $confDir = "$sunDir\config"
-          if (-not (Test-Path $confDir)) { New-Item -ItemType Directory -Path $confDir -Force | Out-Null }
-
-          # Configurar codificación rápida por software (x264 ultrafast) para VMs sin GPU
-          @"
-          encoder = software
-          sw_preset = ultrafast
-          sw_tune = zerolatency
-          fps = [60]
-          resolutions = [1280x720]
-          "@ | Out-File -FilePath "$confDir\sunshine.conf" -Encoding ascii
-
-          # Crear credenciales web de Sunshine
-          & $sunBin --creds admin "${{ env.VM_PASS }}"
-
-          # Abrir puertos en el firewall de Windows para Moonlight
-          New-NetFirewallRule -DisplayName "Sunshine TCP" -Direction Inbound -Protocol TCP -LocalPort 47984,47989,47990,48010 -Action Allow -ErrorAction SilentlyContinue | Out-Null
-          New-NetFirewallRule -DisplayName "Sunshine UDP" -Direction Inbound -Protocol UDP -LocalPort 47998,47999,48000,48002,48010 -Action Allow -ErrorAction SilentlyContinue | Out-Null
-
-          # Iniciar servicio o proceso de Sunshine con prioridad alta
-          Start-Process -FilePath $sunBin -WorkingDirectory $sunDir
-          Start-Sleep -Seconds 4
-          Get-Process sunshine -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "High" }
-
-      - name: Display Connection Info and Notify Discord
-        run: |
-          $env:Path += ";C:\Program Files\Tailscale"
-          $tsIp = (tailscale ip -4).Trim()
+          $totalHrs = [int]"${{ env.TOTAL_HOURS }}"
+          $maxSessions = [math]::Ceiling(($totalHrs * 60) / 335)
+          $currSess = [int]"${{ env.CURRENT_SESSION }}"
 
           Write-Host "===================================================="
-          Write-Host "      MOONLIGHT CLOUD MACHINE LISTA PARA CONECTAR   "
-          Write-Host "===================================================="
-          Write-Host " IP EN MOONLIGHT : $tsIp"
-          Write-Host " WEB PIN URL     : https://${tsIp}:47990"
-          Write-Host " USUARIO WEB     : admin"
-          Write-Host " CONTRASEÑA      : ${{ env.VM_PASS }}"
+          Write-Host "  STARDESK CLOUD PC (1366x768) - TURNO $currSess/$maxSessions"
+          Write-Host "  CONTRASEÑA RÁPIDA: ${{ env.VM_PASS }}"
           Write-Host "===================================================="
 
           if (-not [string]::IsNullOrWhiteSpace("${{ env.DISCORD_WEBHOOK }}")) {
               $msg = @{
-                  content = "**PC Moonlight Lista**`n**IP para Moonlight:** ``$tsIp```n**Panel PIN:** https://${tsIp}:47990`n**User:** ``admin`` | **Pass:** ``${{ env.VM_PASS }}``"
+                  content = "**PC StarDesk Lista (Turno $currSess/$maxSessions)**`n**Pass:** ``${{ env.VM_PASS }}```nAbrí la app **StarDesk** para conectarte."
               } | ConvertTo-Json
               try {
                   Invoke-RestMethod -Method Post -Uri "${{ env.DISCORD_WEBHOOK }}" -ContentType "application/json" -Body $msg | Out-Null
@@ -146,37 +113,42 @@ jobs:
               }
           }
 
-      - name: Keep alive and Chain Next Session
+      - name: Keep alive (335 min) and Chain Next Session for 1 Day
         run: |
-          $mins = [int]"${{ env.RUNTIME_MINUTES }}"
-          if ($mins -gt 345) { $mins = 345 }
+          $totalHrs = [int]"${{ env.TOTAL_HOURS }}"
+          $maxSessions = [math]::Ceiling(($totalHrs * 60) / 335)
+          $currSess = [int]"${{ env.CURRENT_SESSION }}"
+          $mins = 335
           $end = (Get-Date).AddMinutes($mins)
 
           while ((Get-Date) -lt $end) {
-            Write-Host ("Moonlight VM Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Activa hasta " + $end.ToString("HH:mm:ss"))
+            Write-Host ("Turno $currSess/$maxSessions | Heartbeat " + (Get-Date).ToString("HH:mm:ss") + " | Cierra en " + [math]::Round(($end - (Get-Date)).TotalMinutes) + " min")
             Start-Sleep -Seconds 60
           }
 
-          if ("${{ env.AUTO_CHAIN }}".ToLower() -ne "true") {
-            Write-Host "AUTO_CHAIN desactivado."
-            return
-          }
-
-          $repo = "${{ github.repository }}"
-          $token = "${{ env.GH_TRIGGER_TOKEN }}"
-          if (-not [string]::IsNullOrWhiteSpace($repo) -and -not [string]::IsNullOrWhiteSpace($token)) {
-            try {
-              $headers = @{
-                Authorization = "Bearer $token"
-                Accept        = "application/vnd.github+json"
+          if ("${{ env.AUTO_CHAIN }}".ToLower() -eq "true" -and $currSess -lt $maxSessions) {
+            $nextSess = $currSess + 1
+            $repo = "${{ github.repository }}"
+            $token = "${{ env.GH_TRIGGER_TOKEN }}"
+            if (-not [string]::IsNullOrWhiteSpace($repo) -and -not [string]::IsNullOrWhiteSpace($token)) {
+              try {
+                $headers = @{
+                  Authorization = "Bearer $token"
+                  Accept        = "application/vnd.github+json"
+                }
+                $body = @{
+                  ref    = "${{ github.ref_name }}"
+                  inputs = @{
+                    total_hours     = "$totalHrs"
+                    current_session = "$nextSess"
+                  }
+                } | ConvertTo-Json
+                Invoke-RestMethod -Method Post -Uri "[https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches](https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches)" -Headers $headers -Body $body | Out-Null
+                Write-Host "Turno $nextSess/$maxSessions encolado."
+              } catch {
+                Write-Host "Error encadenando turno ${nextSess}: $($_.Exception.Message)"
               }
-              $body = @{
-                ref    = "${{ github.ref_name }}"
-                inputs = @{ runtime_minutes = "$mins" }
-              } | ConvertTo-Json
-              Invoke-RestMethod -Method Post -Uri "[https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches](https://api.github.com/repos/$repo/actions/workflows/AnyDesk%20Method.yml/dispatches)" -Headers $headers -Body $body | Out-Null
-              Write-Host "Siguiente sesión Moonlight encolada."
-            } catch {
-              Write-Host "Error encadenando sesión: $($_.Exception.Message)"
             }
+          } else {
+            Write-Host "Prueba finalizada o cierre automático alcanzado."
           }
